@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14243a">
+<title>Federal Litigation Suite</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="brand-mark">§</span><div><strong>Litigation Suite</strong><small>Federal case workspace</small></div></div>
+  <div class="top-actions">
+    <span class="local-status">LOCAL WORKSPACE</span>
+    <button id="exportAll" class="button light">Export active case</button>
+    <button id="exportWorkspace" class="button light">Backup all cases</button>
+<button id="restoreBackup" class="button light">Restore backup</button>
+<input id="restoreBackupInput" type="file" accept=".json,application/json" hidden>
+  </div>
+</header>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="case-label">ACTIVE MATTER</div>
+    <select id="caseSelect" class="case-select"></select>
+    <div id="caseName" class="case-name"></div>
+    <div class="case-meta">Independent case workspace</div>
+    <button id="newCase" class="button primary full-button">+ New case</button>
+    <nav id="navigation">
+      <button class="nav-item active" data-page="overview">▦ <span>Overview</span></button>
+      <button class="nav-item" data-page="claims">⚖ <span>Claims & theories</span></button>
+      <button class="nav-item" data-page="evidence">▤ <span>Evidence register</span></button>
+      <button class="nav-item" data-page="deadlines">◷ <span>Deadlines</span></button>
+      <button class="nav-item" data-page="documents">▧ <span>Documents</span></button>
+      <button class="nav-item" data-page="filing">⇧ <span>Filing checklist</span></button>
+      <button class="nav-item" data-page="cases">▣ <span>All cases / search</span></button>
+      <button class="nav-item" data-page="guided">⚖ <span>Guided litigation</span></button>
+    </nav>
+    <div class="sidebar-foot">Zig Litigation Suite<br>Local-first • No cloud account</div>
+  </aside>
+  <main class="main">
+    <div class="page-heading">
+      <div><div class="eyebrow">CASE WORKSPACE</div><h1 id="pageTitle">Case overview</h1><p id="pageSubtitle">Organize the record, track deadlines, and prepare court documents.</p></div>
+      <button class="button primary" id="printPage">Print / PDF</button>
+    </div>
+    <section id="pageContent"></section>
+    <footer>Private local workspace. Verify every legal deadline, allegation, citation, and filing requirement before relying on it.</footer>
+  </main>
+</div>
+<div id="modal" class="modal hidden">
+  <div class="modal-card"><div class="modal-head"><h2 id="modalTitle">Add item</h2><button id="closeModal" class="icon-button">×</button></div><div id="modalBody"></div></div>
+</div>
+<script src="/app.js"></script>
+<script src="/attorney.js"></script>
+<script src="/workflow.js"></script>
+</body>
+</html>

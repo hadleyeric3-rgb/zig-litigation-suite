@@ -369,11 +369,13 @@ function render(){
     deadlines:["Deadlines","Record triggering events and manually verified deadlines."],
     documents:["Documents","Track pleadings, applications, correspondence, and drafts."],
     filing:["Filing readiness","Complete this case's procedural checklist."],
-    cases:["All cases and search","Manage independent matters and search across their records."]
+    cases:["All cases and search","Manage independent matters and search across their records."],
+    settlement:["Settlement funds & escrow","Track publicly documented settlement funds, escrow references, sources, and research for this case."]
   };
   document.getElementById("pageTitle").textContent=titles[page][0];
   document.getElementById("pageSubtitle").textContent=titles[page][1];
   document.getElementById("pageContent").innerHTML=pages[page]();
+  if(page==="settlement") loadSettlementPage();
   if(page==="cases"){
     const input=document.getElementById("globalSearch");
     if(input){input.value=searchTerm;input.addEventListener("input",()=>{searchTerm=input.value;renderSearchResults();});}
@@ -460,6 +462,34 @@ filing(){
  const c=current();
  return panel("Filing readiness checklist",`<div class="list">${c.checklist.map((x,i)=>`<label class="item"><span><input type="checkbox" ${x[1]?"checked":""} onchange="toggleCheck(${i},this.checked)"> ${esc(x[0])}</span><span class="tag ${x[1]?"good":"warn"}">${x[1]?"Complete":"Open"}</span></label>`).join("")}</div>`) + panel("Filing status",`<p><strong>${esc(c.status)}</strong></p><p class="muted">This application does not file documents, contact the court, serve defendants, or provide legal advice.</p>`);
 },
+
+settlement(){
+ return `
+ <section class="panel">
+   <div class="panel-head">
+     <h2>Settlement funds & escrow records</h2>
+     <button class="button primary small" onclick="createSettlementFund()">+ Add record</button>
+   </div>
+   <p class="muted">Records are stored by the local server and linked to this case and its defendant. Use public court filings, government disclosures, published agreements, SEC disclosures, or documents you are authorized to provide.</p>
+   <p class="muted">This feature does not access private bank accounts or nonpublic financial records. A lead is not proof that an account or fund exists.</p>
+   <div id="settlementFundList">${empty("Loading settlement records…")}</div>
+ </section>
+ <section class="panel">
+   <div class="panel-head">
+     <h2>Settlement research</h2>
+     <button class="button small primary" onclick="createSettlementResearch()">+ New research</button>
+   </div>
+   <p class="muted">Record research questions and preserve their status and notes. This workspace does not automatically search the internet or government databases.</p>
+   <div id="settlementResearchList">${empty("Loading research records…")}</div>
+ </section>
+ <section class="panel">
+   <h2>Cross-case defendant lookup</h2>
+   <p class="muted">Search records using this case's defendant key. Identical names can refer to different legal entities; verify identity before treating records as belonging to the same defendant.</p>
+   <button class="button small" onclick="searchSettlementAcrossCases()">Search this defendant across cases</button>
+   <div id="settlementCrossCaseResults"></div>
+ </section>`;
+},
+
 cases(){
  return `<section class="panel"><div class="panel-head"><h2>Case manager</h2><button class="button primary small" onclick="createCase()">+ Create case</button></div><input id="globalSearch" class="search-input" placeholder="Search cases, parties, claims, evidence, deadlines, documents..."><div id="searchResults"></div></section><section class="panel"><div class="panel-head"><h2>All matters</h2><span class="tag">${workspace.cases.length} total</span></div><div class="list">${workspace.cases.map(x=>`<div class="case-card ${x.archived?"archived":""}"><div class="row"><h3>${esc(x.title)}</h3><span class="tag ${x.archived?"":"good"}">${x.archived?"Archived":"Active"}</span></div><p>${esc(x.defendant||"Defendant not specified")} · ${esc(x.court||"Court not specified")}</p><p>${esc(x.status)} ${x.caseNumber?"· "+esc(x.caseNumber):""}</p><div class="row"><button class="button small primary" onclick="switchCase('${esc(x.id)}')">Open case</button><button class="button small" onclick="editCase('${esc(x.id)}')">Edit</button><button class="button small" onclick="exportCase('${esc(x.id)}')">Export</button>${x.archived?`<button class="button small" onclick="archiveCase('${esc(x.id)}',false)">Restore</button>`:`<button class="button small" onclick="archiveCase('${esc(x.id)}',true)">Archive</button>`}</div></div>`).join("")}</div></section>`;
 }
@@ -862,6 +892,226 @@ async function exportWorkspace(){
   },"litigation-workspace-backup.json");
  }catch(error){alert("Workspace backup could not be created. "+(error.message||String(error)));}
 }
+
+// SETTLEMENT FUNDS FRONTEND
+function settlementDefendantKey(c=current()){
+ const name=String(c.defendant||"").trim().toLowerCase();
+ if(!name)return "case-"+String(c.id);
+ return "defendant-"+name.normalize("NFKC").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,100);
+}
+async function settlementApi(path,method="GET",body=null){
+ const options={method,headers:{"Accept":"application/json"}};
+ if(body!==null){
+   options.headers["Content-Type"]="application/json";
+   options.body=JSON.stringify(body);
+ }
+ const response=await fetch(path,options);
+ const textBody=await response.text();
+ let data;
+ try{data=textBody?JSON.parse(textBody):null;}
+ catch{throw new Error("Server returned a non-JSON response (HTTP "+response.status+").");}
+ if(!response.ok)throw new Error(data?.error||("HTTP "+response.status));
+ return data;
+}
+function settlementStatusTag(status){
+ const good=status==="confirmed"||status==="completed";
+ const warn=status==="unverified"||status==="pending"||status==="investigating"||status==="lead";
+ return `<span class="tag ${good?"good":warn?"warn":""}">${esc(status||"unknown")}</span>`;
+}
+function settlementDate(value){
+ if(!value)return "Not recorded";
+ const n=Number(value);
+ if(Number.isFinite(n)&&n>0)return new Date(n*1000).toLocaleString();
+ return String(value);
+}
+async function loadSettlementPage(){
+ const funds=document.getElementById("settlementFundList");
+ const research=document.getElementById("settlementResearchList");
+ if(!funds||!research)return;
+ const c=current();
+ try{
+   const [fundRows,researchRows]=await Promise.all([
+     settlementApi("/api/cases/"+encodeURIComponent(c.id)+"/settlement-funds"),
+     settlementApi("/api/cases/"+encodeURIComponent(c.id)+"/settlement-research")
+   ]);
+   if(page!=="settlement"||current().id!==c.id)return;
+   renderSettlementFunds(Array.isArray(fundRows)?fundRows:[]);
+   renderSettlementResearch(Array.isArray(researchRows)?researchRows:[]);
+ }catch(error){
+   const message=esc(error.message||String(error));
+   funds.innerHTML=`<p class="error">Could not load settlement records: ${message}</p><button class="button small" onclick="loadSettlementPage()">Retry</button>`;
+   research.innerHTML=`<p class="error">Could not load research records: ${message}</p><button class="button small" onclick="loadSettlementPage()">Retry</button>`;
+ }
+}
+function renderSettlementFunds(rows){
+ const target=document.getElementById("settlementFundList");
+ if(!target)return;
+ if(!rows.length){target.innerHTML=empty("No settlement fund or escrow records have been entered for this case.");return;}
+ target.innerHTML=`<div class="list">${rows.map(f=>`
+ <article class="item settlement-record">
+  <div class="settlement-main">
+   <strong>${esc(f.name)}</strong>
+   <p>${esc(f.record_type||"settlement_fund")} · ${esc(f.amount||"Amount not disclosed")} ${esc(f.currency||"USD")}</p>
+   <p>Administrator: ${esc(f.administrator||"Not identified")}</p>
+   <p>Disclosure date: ${esc(f.disclosure_date||"Not recorded")}</p>
+   <p>Public reference: ${esc(f.public_reference||"Not supplied")}</p>
+   <p>${esc(f.notes||"No notes.")}</p>
+   ${settlementStatusTag(f.status)}
+   <p class="muted">Record ID: ${esc(f.id)}</p>
+   <div class="settlement-sources" id="settlement-sources-${esc(f.id)}">
+    <strong>Attached sources (${Array.isArray(f.sources)?f.sources.length:0})</strong>
+    ${(Array.isArray(f.sources)?f.sources:[]).map(s=>`
+      <div class="settlement-source">
+       <strong>${esc(s.title)}</strong>
+       ${s.url?`<p><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.url)}</a></p>`:""}
+       <p>${esc(s.issuing_organization||"")}${s.document_reference?" · "+esc(s.document_reference):""}</p>
+       <p class="muted">Retrieved: ${settlementDate(s.retrieved_at)}</p>
+       <p>${esc(s.notes||"")}</p>
+       <small>Source ID: ${esc(s.id)}</small>
+      </div>`).join("")||`<p class="muted">No source attached.</p>`}
+   </div>
+   <div class="item-actions">
+    <button class="button small" onclick="addSettlementSource('${esc(f.id)}')">Attach source</button>
+    <button class="button small" onclick="verifySettlementFund('${esc(f.id)}')">Update verification</button>
+    <button class="button small danger" onclick="archiveSettlementFund('${esc(f.id)}')">Archive</button>
+   </div>
+   ${(Array.isArray(f.verification_history)&&f.verification_history.length)?`
+    <details><summary>Verification history (${f.verification_history.length})</summary>
+    ${f.verification_history.map(v=>`<p>${settlementStatusTag(v.status)} ${settlementDate(v.verified_at)} · ${esc(v.verifier_notes||"")}${v.source_id?" · Source "+esc(v.source_id):""}</p>`).join("")}
+    </details>`:""}
+  </div>
+ </article>`).join("")}</div>`;
+}
+function renderSettlementResearch(rows){
+ const target=document.getElementById("settlementResearchList");
+ if(!target)return;
+ if(!rows.length){target.innerHTML=empty("No settlement research has been recorded for this case.");return;}
+ target.innerHTML=`<div class="list">${rows.map(r=>`
+ <article class="item">
+  <div>
+   <strong>${esc(r.query)}</strong>
+   <p>Defendant key: ${esc(r.defendant_id)}</p>
+   ${settlementStatusTag(r.status)}
+   <p>${esc(r.notes||"No notes.")}</p>
+   <p class="muted">Created: ${settlementDate(r.created_at)} · Updated: ${settlementDate(r.updated_at)}</p>
+   <p class="muted">Research ID: ${esc(r.id)}</p>
+   <details>
+    <summary>Status history (${Array.isArray(r.status_history)?r.status_history.length:0})</summary>
+    ${(Array.isArray(r.status_history)?r.status_history:[]).map(h=>`<p>${esc(h.previous_status||"initial")} → ${esc(h.status)} · ${settlementDate(h.changed_at)} · ${esc(h.notes||"")}</p>`).join("")||`<p class="muted">No status events returned by the server.</p>`}
+   </details>
+   <button class="button small" onclick="updateSettlementResearch('${esc(r.id)}','${esc(r.status)}','${esc(r.notes||"")}')">Update research</button>
+   <button class="button small" onclick="viewSettlementResearchHistory('${esc(r.id)}')">Refresh history</button>
+  </div>
+ </article>`).join("")}</div>`;
+}
+function createSettlementFund(){
+ const c=current();
+ showModal("Add settlement fund / escrow record",`
+ <div class="form-grid">
+  ${field("Record name","name","","text",true)}
+  <div class="field"><label>Record type</label><select name="record_type"><option value="settlement_fund">Settlement fund</option><option value="escrow_account">Escrow account</option><option value="trust_account">Trust account</option><option value="settlement_agreement">Settlement agreement</option><option value="court_registry">Court registry / deposit</option><option value="other_public_record">Other public record</option></select></div>
+  ${field("Amount (as publicly disclosed)","amount")}
+  ${field("Currency","currency","USD")}
+  ${field("Disclosure date","disclosure_date","", "date")}
+  ${field("Administrator / trustee","administrator")}
+  ${field("Public document reference","public_reference")}
+  ${field("Notes and limitations","notes","","textarea",true)}
+  <div class="field full"><label>Defendant key</label><input value="${esc(settlementDefendantKey(c))}" disabled><small>Derived from this case's defendant name.</small></div>
+ </div>`,async d=>{
+   await settlementApi("/api/cases/"+encodeURIComponent(c.id)+"/settlement-funds","POST",{
+    defendant_id:settlementDefendantKey(c),name:d.name,record_type:d.record_type,
+    amount:d.amount,currency:d.currency,disclosure_date:d.disclosure_date,
+    administrator:d.administrator,public_reference:d.public_reference,notes:d.notes
+   });
+   await loadSettlementPage();
+ });
+}
+function createSettlementResearch(){
+ const c=current();
+ showModal("New settlement research question",`
+ <div class="form-grid">
+  ${field("Research question","query","","text",true)}
+  ${field("Initial notes / intended public sources","notes","","textarea",true)}
+  <div class="field full"><label>Defendant key</label><input value="${esc(settlementDefendantKey(c))}" disabled></div>
+ </div>`,async d=>{
+   await settlementApi("/api/cases/"+encodeURIComponent(c.id)+"/settlement-research","POST",{
+    defendant_id:settlementDefendantKey(c),query:d.query,notes:d.notes
+   });
+   await loadSettlementPage();
+ });
+}
+function addSettlementSource(fundId){
+ showModal("Attach public source",`
+ <div class="form-grid">
+  ${field("Source title","title","","text",true)}
+  ${field("Public URL","url","")}
+  ${field("Issuing organization","issuing_organization")}
+  ${field("Document / docket reference","document_reference")}
+  ${field("Source notes and relevant pages","notes","","textarea",true)}
+ </div>`,async d=>{
+   await settlementApi("/api/settlement-funds/"+encodeURIComponent(fundId)+"/sources","POST",d);
+   await loadSettlementPage();
+ });
+}
+async function verifySettlementFund(fundId){
+ let sources=[];
+ try{sources=await settlementApi("/api/settlement-funds/"+encodeURIComponent(fundId)+"/sources");}
+ catch(error){alert("Could not retrieve sources: "+(error.message||String(error)));return;}
+ const sourceOptions=sources.map(s=>`<option value="${esc(s.id)}">${esc(s.title)} — ${esc(s.id)}</option>`).join("");
+ showModal("Record verification",`
+ <div class="form-grid">
+  <div class="field full"><label>Verification status</label><select name="status"><option value="unverified">Unverified</option><option value="lead">Lead — not confirmed</option><option value="confirmed">Confirmed against attached source</option></select></div>
+  <div class="field full"><label>Attached source required for confirmation</label><select name="source_id"><option value="">Select a source</option>${sourceOptions}</select></div>
+  ${field("Verification notes","verifier_notes","","textarea",true)}
+  <p class="muted">The server rejects a confirmed status unless the selected source is already attached to this record.</p>
+ </div>`,async d=>{
+   await settlementApi("/api/settlement-funds/"+encodeURIComponent(fundId)+"/verify","POST",d);
+   await loadSettlementPage();
+ });
+}
+async function archiveSettlementFund(fundId){
+ if(!confirm("Archive this settlement record? It will be hidden from the active case list but retained in server storage."))return;
+ try{
+   await settlementApi("/api/settlement-funds/"+encodeURIComponent(fundId)+"/archive","POST",{});
+   await loadSettlementPage();
+ }catch(error){alert("Archive failed: "+(error.message||String(error)));}
+}
+function updateSettlementResearch(researchId,status,notes){
+ const states=["pending","investigating","lead_found","no_public_record_found","completed","rejected"];
+ showModal("Update settlement research",`
+ <div class="form-grid">
+  <div class="field full"><label>Status</label><select name="status">${states.map(s=>`<option value="${s}" ${s===status?"selected":""}>${s}</option>`).join("")}</select></div>
+  ${field("Research notes","notes",notes,"textarea",true)}
+ </div>`,async d=>{
+   await settlementApi("/api/settlement-research/"+encodeURIComponent(researchId),"POST",d);
+   await loadSettlementPage();
+ });
+}
+async function viewSettlementResearchHistory(researchId){
+ try{
+   const history=await settlementApi("/api/settlement-research/"+encodeURIComponent(researchId)+"/history");
+   alert(history.length?history.map(h=>(h.previous_status||"initial")+" → "+h.status+" · "+settlementDate(h.changed_at)+"\n"+(h.notes||"")).join("\n\n"):"No status history has been recorded.");
+ }catch(error){alert("History could not be loaded: "+(error.message||String(error)));}
+}
+async function searchSettlementAcrossCases(){
+ const target=document.getElementById("settlementCrossCaseResults");
+ if(!target)return;
+ target.innerHTML=empty("Searching…");
+ try{
+   const key=settlementDefendantKey(current());
+   const [funds,research]=await Promise.all([
+    settlementApi("/api/settlement-funds/search","POST",{defendant_id:key}),
+    settlementApi("/api/settlement-research/search","POST",{defendant_id:key})
+   ]);
+   target.innerHTML=`
+    <h3>Funds and escrow records</h3>
+    ${funds.length?`<div class="list">${funds.map(f=>`<div class="item"><div><strong>${esc(f.name)}</strong><p>Case ID: ${esc(f.case_id)}</p><p>${esc(f.amount||"Amount not disclosed")} ${esc(f.currency||"USD")} · ${esc(f.status)}</p></div></div>`).join("")}</div>`:empty("No matching fund records.")}
+    <h3>Research records</h3>
+    ${research.length?`<div class="list">${research.map(r=>`<div class="item"><div><strong>${esc(r.query)}</strong><p>Case ID: ${esc(r.case_id)} · ${esc(r.status)}</p></div></div>`).join("")}</div>`:empty("No matching research records.")}`;
+ }catch(error){target.innerHTML=`<p class="error">${esc(error.message||String(error))}</p>`;}
+}
+
+
 document.getElementById("navigation").addEventListener("click",e=>{
  const b=e.target.closest("[data-page]");
  if(!b)return;

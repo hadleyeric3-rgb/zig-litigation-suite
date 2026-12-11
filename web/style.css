@@ -181,3 +181,15 @@ nav{min-width:0;max-width:100%}
  .evidence-file .item-actions{width:100%}
  .evidence-file .button{flex:1 1 auto}
 }
+
+
+/* Settlement funds and escrow workspace */
+.settlement-record{align-items:flex-start}
+.settlement-main{min-width:0;width:100%;overflow-wrap:anywhere}
+.settlement-sources{margin:14px 0;padding:12px;border:1px solid #e1e6ed;border-radius:10px;background:#f8fafc}
+.settlement-source{padding:10px 0;border-top:1px solid #e1e6ed;overflow-wrap:anywhere}
+.settlement-source a{overflow-wrap:anywhere;word-break:break-word}
+.settlement-sources details,.settlement-main details{margin-top:10px}
+.settlement-main summary{cursor:pointer;padding:7px 0}
+.settlement-main .item-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.settlement-main .muted{overflow-wrap:anywhere}

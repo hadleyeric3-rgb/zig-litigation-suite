@@ -273,10 +273,19 @@ pub fn verifyFund(
     for (store.funds, 0..) |fund, i| {
         if (!std.mem.eql(u8, fund.id, fund_id)) continue;
 
-        if (std.mem.eql(u8, input.status, "confirmed") and
-            fund.sources.len == 0)
-        {
+        if (std.mem.eql(u8, input.status, "confirmed") and input.source_id.len == 0) {
             return error.ConfirmationRequiresSource;
+        }
+
+        if (input.source_id.len > 0) {
+            var source_found = false;
+            for (fund.sources) |source| {
+                if (std.mem.eql(u8, source.id, input.source_id)) {
+                    source_found = true;
+                    break;
+                }
+            }
+            if (!source_found) return error.InvalidSourceReference;
         }
 
         const now = std.Io.Timestamp.now(io, .real).toSeconds();
@@ -406,4 +415,199 @@ fn save(
     try atomic_file.file.writeStreamingAll(io, contents);
     try atomic_file.file.sync(io);
     try atomic_file.replace(io);
+}
+
+// SETTLEMENT RESEARCH LIFECYCLE
+
+const ResearchInput = struct {
+    defendant_id: []const u8 = "",
+    query: []const u8 = "",
+    notes: []const u8 = "",
+};
+
+const ResearchUpdateInput = struct {
+    status: []const u8 = "",
+    notes: []const u8 = "",
+};
+
+pub fn listResearchForCase(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    case_id: []const u8,
+) ![]u8 {
+    const store = try load(io, allocator);
+    var selected = std.array_list.Managed(Research).init(allocator);
+
+    for (store.research) |item| {
+        if (std.mem.eql(u8, item.case_id, case_id)) {
+            try selected.append(item);
+        }
+    }
+
+    return std.json.Stringify.valueAlloc(
+        allocator,
+        selected.items,
+        .{},
+    );
+}
+
+pub fn createResearchForCase(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    case_id: []const u8,
+    body: []const u8,
+) ![]u8 {
+    var store = try load(io, allocator);
+    const input = try std.json.parseFromSliceLeaky(
+        ResearchInput,
+        allocator,
+        body,
+        .{},
+    );
+
+    if (case_id.len == 0 or input.defendant_id.len == 0 or input.query.len == 0) {
+        return error.MissingRequiredField;
+    }
+
+    const now = std.Io.Timestamp.now(io, .real).toSeconds();
+    const id = try std.fmt.allocPrint(
+        allocator,
+        "research-{d}-{d}",
+        .{ now, store.research.len + 1 },
+    );
+
+    const item = Research{
+        .id = id,
+        .case_id = case_id,
+        .defendant_id = input.defendant_id,
+        .query = input.query,
+        .status = "pending",
+        .created_at = now,
+        .updated_at = now,
+        .notes = input.notes,
+    };
+
+    const expanded = try allocator.alloc(Research, store.research.len + 1);
+    @memcpy(expanded[0..store.research.len], store.research);
+    expanded[store.research.len] = item;
+    store.research = expanded;
+
+    try save(io, allocator, store);
+
+    return std.json.Stringify.valueAlloc(allocator, item, .{});
+}
+
+pub fn updateResearch(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    research_id: []const u8,
+    body: []const u8,
+) ![]u8 {
+    const store = try load(io, allocator);
+    const input = try std.json.parseFromSliceLeaky(
+        ResearchUpdateInput,
+        allocator,
+        body,
+        .{},
+    );
+
+    if (research_id.len == 0) return error.MissingRequiredField;
+
+    const allowed = [_][]const u8{
+        "pending",
+        "investigating",
+        "lead_found",
+        "no_public_record_found",
+        "completed",
+        "rejected",
+    };
+
+    var valid_status = false;
+    for (allowed) |status| {
+        if (std.mem.eql(u8, input.status, status)) {
+            valid_status = true;
+            break;
+        }
+    }
+    if (!valid_status) return error.InvalidResearchStatus;
+
+    for (store.research) |*item| {
+        if (std.mem.eql(u8, item.id, research_id)) {
+            item.status = input.status;
+            item.notes = input.notes;
+            item.updated_at = std.Io.Timestamp.now(io, .real).toSeconds();
+
+            try save(io, allocator, store);
+            return std.json.Stringify.valueAlloc(allocator, item.*, .{});
+        }
+    }
+
+    return error.ResearchNotFound;
+}
+
+pub fn getResearchHistory(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    research_id: []const u8,
+) ![]u8 {
+    const store = try load(io, allocator);
+
+    for (store.research) |item| {
+        if (std.mem.eql(u8, item.id, research_id)) {
+            return std.json.Stringify.valueAlloc(
+                allocator,
+                item.status_history,
+                .{},
+            );
+        }
+    }
+
+    return error.ResearchNotFound;
+}
+
+pub fn searchResearchByDefendant(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    defendant_id: []const u8,
+) ![]u8 {
+    const store = try load(io, allocator);
+    var selected = std.array_list.Managed(Research).init(allocator);
+
+    for (store.research) |item| {
+        if (std.mem.eql(u8, item.defendant_id, defendant_id)) {
+            try selected.append(item);
+        }
+    }
+
+    return std.json.Stringify.valueAlloc(
+        allocator,
+        selected.items,
+        .{},
+    );
+}
+
+pub fn searchResearchByDefendantBody(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    body: []const u8,
+) ![]u8 {
+    const Input = struct {
+        defendant_id: []const u8 = "",
+    };
+
+    const input = try std.json.parseFromSliceLeaky(
+        Input,
+        allocator,
+        body,
+        .{},
+    );
+
+    if (input.defendant_id.len == 0)
+        return error.MissingRequiredField;
+
+    return searchResearchByDefendant(
+        io,
+        allocator,
+        input.defendant_id,
+    );
 }

@@ -234,7 +234,79 @@ fn handleSettlementFundsApi(
     var payload: []u8 = undefined;
     var status: []const u8 = "200 OK";
 
+    const research_suffix = "/settlement-research";
+    const research_prefix = "/api/settlement-research/";
+
     if (std.mem.startsWith(u8, request.path, case_prefix) and
+        std.mem.endsWith(u8, request.path, research_suffix))
+    {
+        const case_id = request.path[case_prefix.len .. request.path.len - research_suffix.len];
+        if (case_id.len == 0 or std.mem.indexOfScalar(u8, case_id, '/') != null) {
+            try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"Invalid case identifier\"}");
+            return true;
+        }
+        if (std.mem.eql(u8, request.method, "GET")) {
+            payload = settlement_funds.listResearchForCase(io, allocator, case_id) catch {
+                try send(io, stream, "500 Internal Server Error", "application/json", "{\"error\":\"Unable to read research records\"}");
+                return true;
+            };
+        } else if (std.mem.eql(u8, request.method, "POST")) {
+            payload = settlement_funds.createResearchForCase(io, allocator, case_id, request.body) catch {
+                try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"Research query, case ID, and defendant ID are required\"}");
+                return true;
+            };
+            status = "201 Created";
+        } else {
+            try send(io, stream, "405 Method Not Allowed", "application/json", "{\"error\":\"Use GET or POST\"}");
+            return true;
+        }
+    } else if (std.mem.eql(u8, request.path, "/api/settlement-research/search")) {
+        if (!std.mem.eql(u8, request.method, "POST")) {
+            try send(io, stream, "405 Method Not Allowed", "application/json", "{\"error\":\"Use POST\"}");
+            return true;
+        }
+        payload = settlement_funds.searchResearchByDefendantBody(io, allocator, request.body) catch {
+            try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"A defendant_id is required\"}");
+            return true;
+        };
+    } else if (std.mem.startsWith(u8, request.path, research_prefix) and
+        std.mem.endsWith(u8, request.path, "/history"))
+    {
+        const research_id = request.path[research_prefix.len .. request.path.len - "/history".len];
+
+        if (research_id.len == 0 or std.mem.indexOfScalar(u8, research_id, '/') != null) {
+            try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"Invalid research identifier\"}");
+            return true;
+        }
+
+        if (!std.mem.eql(u8, request.method, "GET")) {
+            try send(io, stream, "405 Method Not Allowed", "application/json", "{\"error\":\"Use GET\"}");
+            return true;
+        }
+
+        payload = settlement_funds.getResearchHistory(
+            io,
+            allocator,
+            research_id,
+        ) catch {
+            try send(io, stream, "404 Not Found", "application/json", "{\"error\":\"Research record not found\"}");
+            return true;
+        };
+    } else if (std.mem.startsWith(u8, request.path, research_prefix)) {
+        const research_id = request.path[research_prefix.len..];
+        if (research_id.len == 0 or std.mem.indexOfScalar(u8, research_id, '/') != null) {
+            try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"Invalid research identifier\"}");
+            return true;
+        }
+        if (!std.mem.eql(u8, request.method, "POST")) {
+            try send(io, stream, "405 Method Not Allowed", "application/json", "{\"error\":\"Use POST\"}");
+            return true;
+        }
+        payload = settlement_funds.updateResearch(io, allocator, research_id, request.body) catch {
+            try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"Invalid research status or record not found\"}");
+            return true;
+        };
+    } else if (std.mem.startsWith(u8, request.path, case_prefix) and
         std.mem.endsWith(u8, request.path, case_suffix))
     {
         const case_id = request.path[case_prefix.len .. request.path.len - case_suffix.len];

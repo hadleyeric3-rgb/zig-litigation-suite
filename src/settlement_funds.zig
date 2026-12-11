@@ -34,8 +34,8 @@ pub const Fund = struct {
     created_at: i64 = 0,
     updated_at: i64 = 0,
     archived: bool = false,
-    sources: []const Source = &.{},
-    verification_history: []const Verification = &.{},
+    sources: []Source = &.{},
+    verification_history: []Verification = &.{},
 };
 
 pub const Research = struct {
@@ -51,8 +51,8 @@ pub const Research = struct {
 
 const Store = struct {
     version: u32 = 1,
-    funds: []const Fund = &.{},
-    research: []const Research = &.{},
+    funds: []Fund = &.{},
+    research: []Research = &.{},
 };
 
 const CreateInput = struct {
@@ -147,6 +147,217 @@ pub fn createForCase(
     return std.json.Stringify.valueAlloc(allocator, fund, .{});
 }
 
+const SourceInput = struct {
+    title: []const u8 = "",
+    url: []const u8 = "",
+    issuing_organization: []const u8 = "",
+    document_reference: []const u8 = "",
+    notes: []const u8 = "",
+};
+
+const VerificationInput = struct {
+    status: []const u8 = "unverified",
+    verifier_notes: []const u8 = "",
+    source_id: []const u8 = "",
+};
+
+pub fn getFund(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    fund_id: []const u8,
+) ![]u8 {
+    const store = try load(io, allocator);
+    for (store.funds) |fund| {
+        if (std.mem.eql(u8, fund.id, fund_id)) {
+            return std.json.Stringify.valueAlloc(allocator, fund, .{});
+        }
+    }
+    return error.FundNotFound;
+}
+
+pub fn addSource(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    fund_id: []const u8,
+    body: []const u8,
+) ![]u8 {
+    var store = try load(io, allocator);
+    const input = try std.json.parseFromSliceLeaky(
+        SourceInput,
+        allocator,
+        body,
+        .{},
+    );
+    if (input.title.len == 0) return error.MissingRequiredField;
+
+    for (store.funds, 0..) |fund, i| {
+        if (!std.mem.eql(u8, fund.id, fund_id)) continue;
+
+        const now = std.Io.Timestamp.now(io, .real).toSeconds();
+        const source = Source{
+            .id = try std.fmt.allocPrint(allocator, "source-{d}", .{fund.sources.len + 1}),
+            .title = input.title,
+            .url = input.url,
+            .issuing_organization = input.issuing_organization,
+            .document_reference = input.document_reference,
+            .retrieved_at = now,
+            .notes = input.notes,
+        };
+
+        const sources = try allocator.alloc(Source, fund.sources.len + 1);
+        @memcpy(sources[0..fund.sources.len], fund.sources);
+        sources[fund.sources.len] = source;
+
+        store.funds[i].sources = sources;
+        store.funds[i].updated_at = now;
+        try save(io, allocator, store);
+        return std.json.Stringify.valueAlloc(allocator, source, .{});
+    }
+    return error.FundNotFound;
+}
+
+pub fn listSources(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    fund_id: []const u8,
+) ![]u8 {
+    const store = try load(io, allocator);
+    for (store.funds) |fund| {
+        if (std.mem.eql(u8, fund.id, fund_id)) {
+            return std.json.Stringify.valueAlloc(allocator, fund.sources, .{});
+        }
+    }
+    return error.FundNotFound;
+}
+
+const DefendantSearchInput = struct {
+    defendant_id: []const u8 = "",
+};
+
+pub fn searchByDefendantBody(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    body: []const u8,
+) ![]u8 {
+    const input = try std.json.parseFromSliceLeaky(
+        DefendantSearchInput,
+        allocator,
+        body,
+        .{},
+    );
+    if (input.defendant_id.len == 0) return error.MissingRequiredField;
+    return searchByDefendant(io, allocator, input.defendant_id);
+}
+
+pub fn verifyFund(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    fund_id: []const u8,
+    body: []const u8,
+) ![]u8 {
+    var store = try load(io, allocator);
+    const input = try std.json.parseFromSliceLeaky(
+        VerificationInput,
+        allocator,
+        body,
+        .{},
+    );
+
+    if (!std.mem.eql(u8, input.status, "confirmed") and
+        !std.mem.eql(u8, input.status, "lead") and
+        !std.mem.eql(u8, input.status, "unverified"))
+    {
+        return error.InvalidVerificationStatus;
+    }
+
+    for (store.funds, 0..) |fund, i| {
+        if (!std.mem.eql(u8, fund.id, fund_id)) continue;
+
+        if (std.mem.eql(u8, input.status, "confirmed") and
+            fund.sources.len == 0)
+        {
+            return error.ConfirmationRequiresSource;
+        }
+
+        const now = std.Io.Timestamp.now(io, .real).toSeconds();
+        const event = Verification{
+            .id = try std.fmt.allocPrint(
+                allocator,
+                "verification-{d}",
+                .{fund.verification_history.len + 1},
+            ),
+            .status = input.status,
+            .verified_at = now,
+            .verifier_notes = input.verifier_notes,
+            .source_id = input.source_id,
+        };
+
+        const history = try allocator.alloc(
+            Verification,
+            fund.verification_history.len + 1,
+        );
+        @memcpy(history[0..fund.verification_history.len], fund.verification_history);
+        history[fund.verification_history.len] = event;
+
+        store.funds[i].verification_history = history;
+        store.funds[i].status = input.status;
+        store.funds[i].updated_at = now;
+
+        try save(io, allocator, store);
+        return std.json.Stringify.valueAlloc(allocator, store.funds[i], .{});
+    }
+    return error.FundNotFound;
+}
+
+pub fn archiveFund(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    fund_id: []const u8,
+) ![]u8 {
+    var store = try load(io, allocator);
+    for (store.funds, 0..) |fund, i| {
+        if (!std.mem.eql(u8, fund.id, fund_id)) continue;
+
+        store.funds[i].archived = true;
+        store.funds[i].updated_at =
+            std.Io.Timestamp.now(io, .real).toSeconds();
+
+        try save(io, allocator, store);
+        return std.json.Stringify.valueAlloc(allocator, store.funds[i], .{});
+    }
+    return error.FundNotFound;
+}
+
+pub fn searchByDefendant(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    defendant_id: []const u8,
+) ![]u8 {
+    const store = try load(io, allocator);
+    var count: usize = 0;
+
+    for (store.funds) |fund| {
+        if (!fund.archived and
+            std.mem.eql(u8, fund.defendant_id, defendant_id))
+        {
+            count += 1;
+        }
+    }
+
+    const results = try allocator.alloc(Fund, count);
+    var index: usize = 0;
+    for (store.funds) |fund| {
+        if (!fund.archived and
+            std.mem.eql(u8, fund.defendant_id, defendant_id))
+        {
+            results[index] = fund;
+            index += 1;
+        }
+    }
+
+    return std.json.Stringify.valueAlloc(allocator, results, .{});
+}
+
 fn load(io: std.Io, allocator: std.mem.Allocator) !Store {
     const cwd = std.Io.Dir.cwd();
 
@@ -176,7 +387,6 @@ fn save(
     store: Store,
 ) !void {
     const cwd = std.Io.Dir.cwd();
-
     try cwd.createDirPath(io, "data");
 
     const contents = try std.json.Stringify.valueAlloc(
@@ -186,8 +396,14 @@ fn save(
     );
     defer allocator.free(contents);
 
-    try cwd.writeFile(io, .{
-        .sub_path = "data/settlement-funds.json",
-        .data = contents,
-    });
+    var atomic_file = try cwd.createFileAtomic(
+        io,
+        "data/settlement-funds.json",
+        .{ .replace = true },
+    );
+    defer atomic_file.deinit(io);
+
+    try atomic_file.file.writeStreamingAll(io, contents);
+    try atomic_file.file.sync(io);
+    try atomic_file.replace(io);
 }

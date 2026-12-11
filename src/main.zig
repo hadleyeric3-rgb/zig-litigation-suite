@@ -1,4 +1,5 @@
 const std = @import("std");
+const settlement_funds = @import("settlement_funds.zig");
 
 const html = @embedFile("web/index.html");
 const css = @embedFile("web/style.css");
@@ -163,6 +164,8 @@ fn handleRequest(io: std.Io, stream: std.Io.net.Stream) !void {
 
     std.debug.print("{s} {s}\n", .{ request.method, request.path });
 
+    if (try handleSettlementFundsApi(io, stream, request)) return;
+
     if (!std.mem.eql(u8, request.method, "GET")) {
         try send(
             io,
@@ -214,6 +217,138 @@ fn handleRequest(io: std.Io, stream: std.Io.net.Stream) !void {
 
     _ = request.body;
     _ = request.content_length;
+}
+
+fn handleSettlementFundsApi(
+    io: std.Io,
+    stream: std.Io.net.Stream,
+    request: Request,
+) !bool {
+    const case_prefix = "/api/cases/";
+    const case_suffix = "/settlement-funds";
+
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var payload: []u8 = undefined;
+    var status: []const u8 = "200 OK";
+
+    if (std.mem.startsWith(u8, request.path, case_prefix) and
+        std.mem.endsWith(u8, request.path, case_suffix))
+    {
+        const case_id = request.path[case_prefix.len .. request.path.len - case_suffix.len];
+        if (case_id.len == 0 or std.mem.indexOfScalar(u8, case_id, '/') != null) {
+            try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"Invalid case identifier\"}");
+            return true;
+        }
+
+        if (std.mem.eql(u8, request.method, "GET")) {
+            payload = settlement_funds.listForCase(io, allocator, case_id) catch {
+                try send(io, stream, "500 Internal Server Error", "application/json", "{\"error\":\"Unable to read settlement records\"}");
+                return true;
+            };
+        } else if (std.mem.eql(u8, request.method, "POST")) {
+            payload = settlement_funds.createForCase(
+                io,
+                allocator,
+                case_id,
+                request.body,
+            ) catch |err| {
+                const message = if (err == error.MissingRequiredField)
+                    "{\"error\":\"case ID, defendant ID, and name are required\"}"
+                else
+                    "{\"error\":\"Invalid request or unable to save settlement record\"}";
+                try send(io, stream, "400 Bad Request", "application/json", message);
+                return true;
+            };
+            status = "201 Created";
+        } else {
+            try send(io, stream, "405 Method Not Allowed", "application/json", "{\"error\":\"Use GET or POST\"}");
+            return true;
+        }
+    } else if (std.mem.eql(u8, request.path, "/api/settlement-funds/search")) {
+        if (!std.mem.eql(u8, request.method, "POST")) {
+            try send(io, stream, "405 Method Not Allowed", "application/json", "{\"error\":\"Use POST\"}");
+            return true;
+        }
+        payload = settlement_funds.searchByDefendantBody(
+            io,
+            allocator,
+            request.body,
+        ) catch {
+            try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"A defendant_id is required\"}");
+            return true;
+        };
+    } else if (std.mem.startsWith(u8, request.path, "/api/settlement-funds/")) {
+        const rest = request.path["/api/settlement-funds/".len..];
+        const slash = std.mem.indexOfScalar(u8, rest, '/') orelse rest.len;
+        const fund_id = rest[0..slash];
+        const action = if (slash < rest.len) rest[slash + 1 ..] else "";
+
+        if (fund_id.len == 0 or std.mem.indexOfScalar(u8, fund_id, '/') != null) {
+            try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"Invalid fund identifier\"}");
+            return true;
+        }
+
+        if (action.len == 0 and std.mem.eql(u8, request.method, "GET")) {
+            payload = settlement_funds.getFund(io, allocator, fund_id) catch {
+                try send(io, stream, "404 Not Found", "application/json", "{\"error\":\"Settlement record not found\"}");
+                return true;
+            };
+        } else if (std.mem.eql(u8, action, "sources") and
+            std.mem.eql(u8, request.method, "GET"))
+        {
+            payload = settlement_funds.listSources(io, allocator, fund_id) catch {
+                try send(io, stream, "404 Not Found", "application/json", "{\"error\":\"Settlement record not found\"}");
+                return true;
+            };
+        } else if (std.mem.eql(u8, action, "sources") and
+            std.mem.eql(u8, request.method, "POST"))
+        {
+            payload = settlement_funds.addSource(
+                io,
+                allocator,
+                fund_id,
+                request.body,
+            ) catch {
+                try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"Unable to attach source; check record ID and title\"}");
+                return true;
+            };
+            status = "201 Created";
+        } else if (std.mem.eql(u8, action, "verify") and
+            std.mem.eql(u8, request.method, "POST"))
+        {
+            payload = settlement_funds.verifyFund(
+                io,
+                allocator,
+                fund_id,
+                request.body,
+            ) catch {
+                try send(io, stream, "400 Bad Request", "application/json", "{\"error\":\"Verification rejected; check status and source requirements\"}");
+                return true;
+            };
+        } else if (std.mem.eql(u8, action, "archive") and
+            std.mem.eql(u8, request.method, "POST"))
+        {
+            payload = settlement_funds.archiveFund(
+                io,
+                allocator,
+                fund_id,
+            ) catch {
+                try send(io, stream, "404 Not Found", "application/json", "{\"error\":\"Settlement record not found\"}");
+                return true;
+            };
+        } else {
+            try send(io, stream, "404 Not Found", "application/json", "{\"error\":\"Unknown settlement endpoint or method\"}");
+            return true;
+        }
+    } else {
+        return false;
+    }
+
+    try send(io, stream, status, "application/json; charset=utf-8", payload);
+    return true;
 }
 
 fn parseRequest(

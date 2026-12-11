@@ -38,6 +38,14 @@ pub const Fund = struct {
     verification_history: []Verification = &.{},
 };
 
+pub const ResearchStatusEvent = struct {
+    previous_status: []const u8 = "",
+    status: []const u8 = "pending",
+    changed_at: i64 = 0,
+    notes: []const u8 = "",
+    source_reference: []const u8 = "",
+};
+
 pub const Research = struct {
     id: []const u8 = "",
     case_id: []const u8 = "",
@@ -47,6 +55,7 @@ pub const Research = struct {
     created_at: i64 = 0,
     updated_at: i64 = 0,
     notes: []const u8 = "",
+    status_history: []ResearchStatusEvent = &.{},
 };
 
 const Store = struct {

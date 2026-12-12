@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "funds": [
+    {
+      "id": "fund-00000001",
+      "case_id": "smoke-test-2ac9978453",
+      "defendant_id": "smoke-test-defendant",
+      "name": "AUTOMATED SMOKE TEST — ARCHIVE AFTER TEST",
+      "record_type": "settlement_fund",
+      "status": "unverified",
+      "amount": "0",
+      "currency": "USD",
+      "disclosure_date": "",
+      "administrator": "",
+      "public_reference": "Local API persistence test; not a real fund",
+      "notes": "Synthetic test record. No real financial information.",
+      "created_at": 1797081142,
+      "updated_at": 1797081142,
+      "archived": true,
+      "sources": [],
+      "verification_history": []
+    },
+    {
+      "id": "fund-00000002",
+      "case_id": "provenance-smoke-295cc1b456",
+      "defendant_id": "synthetic-test-defendant",
+      "name": "AUTOMATED PROVENANCE TEST — ARCHIVE",
+      "record_type": "settlement_fund",
+      "status": "confirmed",
+      "amount": "0",
+      "currency": "USD",
+      "disclosure_date": "",
+      "administrator": "",
+      "public_reference": "Synthetic test only",
+      "notes": "Not a real fund. Created only to test source and verification history.",
+      "created_at": 1797081362,
+      "updated_at": 1797081362,
+      "archived": true,
+      "sources": [
+        {
+          "id": "source-1",
+          "title": "Synthetic provenance test source",
+          "url": "https://example.invalid/synthetic-test",
+          "issuing_organization": "Automated test",
+          "document_reference": "TEST-ONLY",
+          "retrieved_at": 1797081362,
+          "notes": "Fictional source. Not evidence of a real fund."
+        }
+      ],
+      "verification_history": [
+        {
+          "id": "verification-1",
+          "status": "confirmed",
+          "verified_at": 1797081362,
+          "verifier_notes": "Synthetic test only; immediately archived.",
+          "source_id": "source-1"
+        }
+      ]
+    }
+  ],
+  "research": []
+}

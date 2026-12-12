@@ -542,9 +542,34 @@ pub fn updateResearch(
 
     for (store.research) |*item| {
         if (std.mem.eql(u8, item.id, research_id)) {
+            const previous_status = item.status;
+            const changed_at = std.Io.Timestamp.now(io, .real).toSeconds();
+
+            if (!std.mem.eql(u8, previous_status, input.status)) {
+                const old_history = item.status_history;
+                const new_history = try allocator.alloc(
+                    ResearchStatusEvent,
+                    old_history.len + 1,
+                );
+
+                for (old_history, 0..) |event, index| {
+                    new_history[index] = event;
+                }
+
+                new_history[old_history.len] = .{
+                    .previous_status = previous_status,
+                    .status = input.status,
+                    .changed_at = changed_at,
+                    .notes = input.notes,
+                    .source_reference = "",
+                };
+
+                item.status_history = new_history;
+            }
+
             item.status = input.status;
             item.notes = input.notes;
-            item.updated_at = std.Io.Timestamp.now(io, .real).toSeconds();
+            item.updated_at = changed_at;
 
             try save(io, allocator, store);
             return std.json.Stringify.valueAlloc(allocator, item.*, .{});

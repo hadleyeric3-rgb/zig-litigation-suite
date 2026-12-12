@@ -58,5 +58,32 @@
       ]
     }
   ],
-  "research": []
+  "research": [
+    {
+      "id": "research-1797084882-1",
+      "case_id": "research-history-e8c2fab33c",
+      "defendant_id": "synthetic-history-defendant",
+      "query": "AUTOMATED TEST — public settlement disclosure",
+      "status": "lead_found",
+      "created_at": 1797084882,
+      "updated_at": 1797084882,
+      "notes": "Same status; history should not grow.",
+      "status_history": [
+        {
+          "previous_status": "pending",
+          "status": "investigating",
+          "changed_at": 1797084882,
+          "notes": "Test transition one.",
+          "source_reference": ""
+        },
+        {
+          "previous_status": "investigating",
+          "status": "lead_found",
+          "changed_at": 1797084882,
+          "notes": "Test transition two.",
+          "source_reference": ""
+        }
+      ]
+    }
+  ]
 }

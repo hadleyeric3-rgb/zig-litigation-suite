@@ -84,6 +84,32 @@
           "source_reference": ""
         }
       ]
+    },
+    {
+      "id": "research-1797116524-2",
+      "case_id": "research-history-test-1797116524",
+      "defendant_id": "synthetic-defendant-research-history-test-1797116524",
+      "query": "AUTOMATED TEST ONLY — synthetic settlement research record",
+      "status": "lead_found",
+      "created_at": 1797116524,
+      "updated_at": 1797116524,
+      "notes": "Updated notes; no status transition.",
+      "status_history": [
+        {
+          "previous_status": "pending",
+          "status": "investigating",
+          "changed_at": 1797116524,
+          "notes": "Synthetic test transition one.",
+          "source_reference": ""
+        },
+        {
+          "previous_status": "investigating",
+          "status": "lead_found",
+          "changed_at": 1797116524,
+          "notes": "Synthetic test transition two.",
+          "source_reference": ""
+        }
+      ]
     }
   ]
 }

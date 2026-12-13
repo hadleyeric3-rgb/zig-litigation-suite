@@ -1,5 +1,6 @@
 const std = @import("std");
 const settlement_funds = @import("settlement_funds.zig");
+const defendant_registry = @import("defendant_registry.zig");
 
 const html = @embedFile("web/index.html");
 const css = @embedFile("web/style.css");
@@ -164,6 +165,7 @@ fn handleRequest(io: std.Io, stream: std.Io.net.Stream) !void {
 
     std.debug.print("{s} {s}\n", .{ request.method, request.path });
 
+    if (try handleDefendantRegistryApi(io, stream, request)) return;
     if (try handleSettlementFundsApi(io, stream, request)) return;
 
     if (!std.mem.eql(u8, request.method, "GET")) {
@@ -418,6 +420,176 @@ fn handleSettlementFundsApi(
     } else {
         return false;
     }
+
+    try send(io, stream, status, "application/json; charset=utf-8", payload);
+    return true;
+}
+
+fn handleDefendantRegistryApi(
+    io: std.Io,
+    stream: std.Io.net.Stream,
+    request: Request,
+) !bool {
+    const prefix = "/api/defendants/";
+    const path = request.path;
+    const is_get = std.mem.eql(u8, request.method, "GET");
+    const is_post = std.mem.eql(u8, request.method, "POST");
+
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var handled = true;
+    var status: []const u8 = "200 OK";
+    var payload: []const u8 = "";
+
+    if (std.mem.eql(u8, path, "/api/defendants")) {
+        if (is_get) {
+            payload = defendant_registry.listDefendants(io, allocator) catch |err| blk: {
+                std.debug.print("Defendant list error: {s}\n", .{@errorName(err)});
+                status = "500 Internal Server Error";
+                break :blk "{\"error\":\"Unable to list defendants\"}";
+            };
+        } else if (is_post) {
+            payload = defendant_registry.createDefendant(io, allocator, request.body) catch |err| blk: {
+                std.debug.print("Defendant create error: {s}\n", .{@errorName(err)});
+                switch (err) {
+                    error.MissingRequiredField => {
+                        status = "400 Bad Request";
+                        break :blk "{\"error\":\"Legal name is required\"}";
+                    },
+                    error.DefendantAlreadyExists => {
+                        status = "409 Conflict";
+                        break :blk "{\"error\":\"Defendant already exists\"}";
+                    },
+                    else => {
+                        status = "500 Internal Server Error";
+                        break :blk "{\"error\":\"Unable to create defendant\"}";
+                    },
+                }
+            };
+            status = "201 Created";
+        } else {
+            status = "405 Method Not Allowed";
+            payload = "{\"error\":\"Method not allowed\"}";
+        }
+    } else if (std.mem.eql(u8, path, "/api/defendants/search")) {
+        if (!is_post) {
+            status = "405 Method Not Allowed";
+            payload = "{\"error\":\"Search requires POST\"}";
+        } else {
+            payload = defendant_registry.searchDefendants(io, allocator, request.body) catch |err| blk: {
+                std.debug.print("Defendant search error: {s}\n", .{@errorName(err)});
+                status = if (err == error.MissingRequiredField) "400 Bad Request" else "500 Internal Server Error";
+                break :blk if (err == error.MissingRequiredField)
+                    "{\"error\":\"Search query is required\"}"
+                else
+                    "{\"error\":\"Unable to search defendants\"}";
+            };
+        }
+    } else if (std.mem.startsWith(u8, path, prefix)) {
+        const tail = path[prefix.len..];
+        if (tail.len == 0) {
+            status = "404 Not Found";
+            payload = "{\"error\":\"Defendant route requires an ID\"}";
+        } else if (std.mem.indexOfScalar(u8, tail, '/')) |slash| {
+            const defendant_id = tail[0..slash];
+            const action = tail[slash + 1 ..];
+
+            if (defendant_id.len == 0) {
+                status = "404 Not Found";
+                payload = "{\"error\":\"Defendant not found\"}";
+            } else if (std.mem.eql(u8, action, "aliases")) {
+                if (!is_post) {
+                    status = "405 Method Not Allowed";
+                    payload = "{\"error\":\"Alias creation requires POST\"}";
+                } else {
+                    payload = defendant_registry.addAlias(
+                        io,
+                        allocator,
+                        defendant_id,
+                        request.body,
+                    ) catch |err| blk: {
+                        std.debug.print("Defendant alias error: {s}\n", .{@errorName(err)});
+                        switch (err) {
+                            error.DefendantNotFound => {
+                                status = "404 Not Found";
+                                break :blk "{\"error\":\"Defendant not found\"}";
+                            },
+                            error.MissingRequiredField => {
+                                status = "400 Bad Request";
+                                break :blk "{\"error\":\"Alias name is required\"}";
+                            },
+                            error.AliasAlreadyExists => {
+                                status = "409 Conflict";
+                                break :blk "{\"error\":\"Alias already exists\"}";
+                            },
+                            else => {
+                                status = "500 Internal Server Error";
+                                break :blk "{\"error\":\"Unable to add alias\"}";
+                            },
+                        }
+                    };
+                    status = "201 Created";
+                }
+            } else if (std.mem.eql(u8, action, "verify")) {
+                if (!is_post) {
+                    status = "405 Method Not Allowed";
+                    payload = "{\"error\":\"Verification requires POST\"}";
+                } else {
+                    payload = defendant_registry.verifyDefendant(
+                        io,
+                        allocator,
+                        defendant_id,
+                        request.body,
+                    ) catch |err| blk: {
+                        std.debug.print("Defendant verification error: {s}\n", .{@errorName(err)});
+                        switch (err) {
+                            error.DefendantNotFound => {
+                                status = "404 Not Found";
+                                break :blk "{\"error\":\"Defendant not found\"}";
+                            },
+                            error.InvalidIdentityStatus => {
+                                status = "400 Bad Request";
+                                break :blk "{\"error\":\"Invalid identity status\"}";
+                            },
+                            error.ConfirmationRequiresSource => {
+                                status = "400 Bad Request";
+                                break :blk "{\"error\":\"Confirmation requires a source reference\"}";
+                            },
+                            else => {
+                                status = "500 Internal Server Error";
+                                break :blk "{\"error\":\"Unable to verify defendant\"}";
+                            },
+                        }
+                    };
+                }
+            } else {
+                status = "404 Not Found";
+                payload = "{\"error\":\"Unknown defendant action\"}";
+            }
+        } else if (is_get) {
+            payload = defendant_registry.getDefendant(
+                io,
+                allocator,
+                tail,
+            ) catch |err| blk: {
+                std.debug.print("Defendant retrieval error: {s}\n", .{@errorName(err)});
+                status = if (err == error.DefendantNotFound) "404 Not Found" else "500 Internal Server Error";
+                break :blk if (err == error.DefendantNotFound)
+                    "{\"error\":\"Defendant not found\"}"
+                else
+                    "{\"error\":\"Unable to retrieve defendant\"}";
+            };
+        } else {
+            status = "405 Method Not Allowed";
+            payload = "{\"error\":\"Defendant retrieval requires GET\"}";
+        }
+    } else {
+        handled = false;
+    }
+
+    if (!handled) return false;
 
     try send(io, stream, status, "application/json; charset=utf-8", payload);
     return true;
